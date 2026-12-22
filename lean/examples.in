@@ -1,0 +1,99 @@
+import StoredRows
+open Depth.Oracle.Run
+
+def uniform (rank : Nat) (xs : List Nat) : Bool := xs.length ≤ rank
+def twoTriangles (xs : List Nat) : Bool :=
+  (xs.filter (· < 3)).length ≤ 2 && (xs.filter (· ≥ 3)).length ≤ 2
+def parallelThree (xs : List Nat) : Bool :=
+  ((xs.map (· / 2)).eraseDups.length == xs.length)
+
+#eval solve (uniform 3) [0,1,2,3]
+#eval dynamic (uniform 3) [0,1,2,3]
+#eval bitSolver (uniform 3) [0,1,2,3]
+#eval dynamic (uniform 0) []
+#eval dynamic (uniform 0) [0,1,2,3]
+#eval dynamic (uniform 6) [0,1,2,3,4,5]
+#eval dynamic parallelThree [0,1,2,3,4,5]
+#eval dynamic twoTriangles [0,1,2,3,4,5]
+#eval dynamic (uniform 7) [0,1,2,3,4,5,6,7]
+
+#eval threshold (uniform 1) [0,1,2,3,4,5,6] 0
+#eval shrink (fun _ : List Nat => 0) [0,1,2,3,4,5,6,7] 0
+#eval optimum (uniform 0) [0,1,2,3,4,5,6,7]
+#eval optimum (uniform 3) [0,1,2,3]
+#eval optimum parallelThree [0,1,2,3,4,5]
+#eval through (uniform 4) [0,1,2,3,4] 2
+#eval through (uniform 4) [0,1,2,3,4] 3
+
+def sample (rank count : Nat) :=
+  let s := plan (List.range count)
+  (s.run (uniform rank),s.calls (uniform rank))
+
+#eval sample 3 4
+#eval sample 0 7
+#eval sample 2 4
+#eval sample 4 4
+#eval sample 0 0
+
+-- The central column u and four pairs x_i, u - x_i.
+-- Use the actual local cut and restore procedures at a hand-picked place.
+def windRank (xs : List Nat) : Int :=
+  let ps := ((xs.eraseDups.filter (· != 0)).map fun i => (i+1)/2)
+  (ps.eraseDups.length : Int) +
+    if xs.contains 0 || ps.length > ps.eraseDups.length then 1 else 0
+
+def windAsk (xs : List Nat) : Bool := windRank xs == xs.length
+def spoke (i : Nat) := [2*i-1,2*i]
+def windOld : Answer Nat := ⟨2,[List.range 7,spoke 1,spoke 2,spoke 3]⟩
+#eval propose windRank 2 [0] spoke [4,3,2,1]
+#eval propose windRank 2 [0] (privateAt windRank (List.range 9) [0]) [7,5,3,1]
+#eval dynamic windAsk (List.range 7)
+#eval propose windRank 2 [0] spoke [3,2,1]
+#eval bring windRank (List.range 7) (spoke 4) windOld
+#eval (translate (List.range 9) (askRestore (List.range 7) (spoke 4) windOld)).run windAsk
+#eval (translate (List.range 9) (askRestore (List.range 7) (spoke 4) windOld)).calls windAsk
+
+#eval (translate (List.range 9) (askRestore (List.range 7) (spoke 4)
+  (dynamic windAsk (List.range 7)))).run windAsk
+
+open Depth.Oracle.Linear
+
+local instance binField : Lean.Grind.Field (Fin 2) where
+  inv a := a
+  div_eq_mul_inv := by decide
+  zero_ne_one := by decide
+  inv_zero := rfl
+  mul_inv_cancel := by decide
+  zpow := ⟨fun a n => a ^ n.natAbs⟩
+  zpow_zero := by intro a; change a ^ (Int.natAbs 0) = 1; simp
+  zpow_succ := by
+    intro a n
+    change a ^ ((n : Int)+1).natAbs = a ^ (n : Int).natAbs * a
+    rw [show ((n : Int)+1).natAbs = n+1 by omega,show (n : Int).natAbs = n by omega]
+    exact Lean.Grind.Semiring.pow_succ _ _
+  zpow_neg := by
+    intro a n
+    change a ^ (-n).natAbs = a ^ n.natAbs
+    rw [Int.natAbs_neg]
+
+def display {K : Type} [Lean.Grind.Field K] [DecidableEq K] (n : Nat) (A : List (List K)) :=
+  let labels := List.finRange n
+  let rows := A.map (fun row (j : Fin n) => row.getD j.val 0)
+  let o := rectangular rows
+  let square := fun (D : SquareRows K) => D.map (fun v => (List.range A.length).map v)
+  (o.depth,o.height,o.scopes,o.pivots,square o.matrix,square o.inverse,
+    o.transformed.map (fun v => labels.map v))
+
+#eval display (K := Rat) 4 [[1,0,0,1],[0,1,0,1],[0,0,1,1]]
+#eval display (K := Fin 2) 4 [[1,0,0,1],[0,1,0,1],[0,0,1,1]]
+-- The 3 by 3 determinant -2 is nonzero in Q and zero in characteristic two.
+#eval display (K := Rat) 3 [[1,1,0],[1,0,1],[0,1,1]]
+#eval display (K := Fin 2) 3 [[1,1,0],[1,0,1],[0,1,1]]
+-- Redundant rational rows and a loop. Elimination must leave two zero rows.
+#eval display (K := Rat) 5 [[1,2,0,3,0],[1/3,1,0,1,0],[0,0,3,1,0],
+  [2,4,0,6,0],[0,0,0,0,0]]
+#eval display (K := Fin 2) 4 [[1,1,0,0],[0,1,1,0],[1,0,1,0]]
+#eval display (K := Rat) 3 [[0,0,0],[0,0,0]]
+#eval display (K := Rat) 0 [[],[]]
+#eval display (K := Fin 2) 2 []
+#eval display (K := Rat) 0 []
